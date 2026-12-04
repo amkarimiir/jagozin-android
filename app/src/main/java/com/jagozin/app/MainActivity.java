@@ -6,8 +6,17 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -15,6 +24,10 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
 
 public class MainActivity extends Activity {
@@ -22,18 +35,46 @@ public class MainActivity extends Activity {
     private static final String SITE_HOST = "jagozin.com";
     private static final int FILE_CHOOSER_REQUEST = 1001;
     private static final int LOCATION_REQUEST = 1002;
+    private static final int BG = Color.rgb(255, 247, 242);
+    private static final int ORANGE = Color.rgb(244, 91, 36);
 
+    private FrameLayout root;
     private WebView webView;
+    private View splashView;
     private ValueCallback<Uri[]> fileCallback;
     private GeolocationPermissions.Callback pendingGeoCallback;
     private String pendingGeoOrigin;
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint({"SetJavaScriptEnabled", "InlinedApi"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        configureSystemBars();
+
+        root = new FrameLayout(this);
+        root.setBackgroundColor(BG);
+
+        // Keep the website inside the safe area, below the status bar and above navigation.
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int top = insets.getSystemWindowInsetTop();
+            int bottom = insets.getSystemWindowInsetBottom();
+            view.setPadding(0, top, 0, bottom);
+            return insets;
+        });
+
         webView = new WebView(this);
-        setContentView(webView);
+        webView.setBackgroundColor(Color.WHITE);
+        root.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        splashView = createSplashView();
+        root.addView(splashView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        setContentView(root);
+        root.requestApplyInsets();
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -52,6 +93,19 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
                 return routeUrl(Uri.parse(url));
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                hideSplash();
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request,
+                    android.webkit.WebResourceError error) {
+                if (request.isForMainFrame()) {
+                    showLoadError();
+                }
             }
         });
 
@@ -92,8 +146,139 @@ public class MainActivity extends Activity {
             }
         });
 
-        if (savedInstanceState == null) webView.loadUrl(HOME_URL);
-        else webView.restoreState(savedInstanceState);
+        if (savedInstanceState == null) {
+            webView.loadUrl(HOME_URL);
+        } else {
+            webView.restoreState(savedInstanceState);
+            hideSplash();
+        }
+    }
+
+    private void configureSystemBars() {
+        Window window = getWindow();
+        window.setStatusBarColor(BG);
+        window.setNavigationBarColor(BG);
+        window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
+                | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            window.getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        } else {
+            window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.setNavigationBarContrastEnforced(false);
+        }
+    }
+
+    private View createSplashView() {
+        FrameLayout splash = new FrameLayout(this);
+        splash.setBackgroundColor(BG);
+
+        android.widget.LinearLayout content = new android.widget.LinearLayout(this);
+        content.setOrientation(android.widget.LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER);
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_launcher);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int logoSize = dp(176);
+        android.widget.LinearLayout.LayoutParams logoParams =
+                new android.widget.LinearLayout.LayoutParams(logoSize, logoSize);
+        logoParams.bottomMargin = dp(22);
+        content.addView(logo, logoParams);
+
+        ProgressBar progress = new ProgressBar(this);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ORANGE));
+        }
+        android.widget.LinearLayout.LayoutParams progressParams =
+                new android.widget.LinearLayout.LayoutParams(dp(34), dp(34));
+        progressParams.bottomMargin = dp(14);
+        content.addView(progress, progressParams);
+
+        TextView loading = new TextView(this);
+        loading.setText("در حال آماده‌سازی جاگزین...");
+        loading.setTextColor(Color.rgb(75, 75, 75));
+        loading.setTextSize(14);
+        loading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        content.addView(loading);
+
+        FrameLayout.LayoutParams contentParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER);
+        splash.addView(content, contentParams);
+        return splash;
+    }
+
+    private void hideSplash() {
+        if (splashView != null) {
+            splashView.animate().alpha(0f).setDuration(180).withEndAction(() -> {
+                if (splashView != null) {
+                    root.removeView(splashView);
+                    splashView = null;
+                }
+            }).start();
+        }
+    }
+
+    private void showLoadError() {
+        if (splashView == null) return;
+        splashView.animate().cancel();
+        splashView.setAlpha(1f);
+        splashView.removeAllViews();
+
+        android.widget.LinearLayout content = new android.widget.LinearLayout(this);
+        content.setOrientation(android.widget.LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER);
+        content.setPadding(dp(28), dp(24), dp(28), dp(24));
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_launcher);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        content.addView(logo, new android.widget.LinearLayout.LayoutParams(dp(112), dp(112)));
+
+        TextView message = new TextView(this);
+        message.setText("اتصال به سایت برقرار نشد. اینترنت را بررسی کنید.");
+        message.setTextColor(Color.DKGRAY);
+        message.setTextSize(14);
+        message.setGravity(Gravity.CENTER);
+        android.widget.LinearLayout.LayoutParams msgParams =
+                new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        msgParams.topMargin = dp(16);
+        content.addView(message, msgParams);
+
+        TextView retry = new TextView(this);
+        retry.setText("تلاش دوباره");
+        retry.setTextColor(Color.WHITE);
+        retry.setTextSize(14);
+        retry.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        retry.setGravity(Gravity.CENTER);
+        retry.setBackground(new ColorDrawable(ORANGE));
+        retry.setPadding(dp(24), dp(12), dp(24), dp(12));
+        retry.setOnClickListener(v -> {
+            retry.setVisibility(View.GONE);
+            message.setText("در حال اتصال...");
+            webView.loadUrl(HOME_URL);
+        });
+        android.widget.LinearLayout.LayoutParams retryParams =
+                new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        retryParams.topMargin = dp(18);
+        content.addView(retry, retryParams);
+
+        splashView.addView(content, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private int dp(float value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
 
     private boolean routeUrl(Uri uri) {
@@ -154,6 +339,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (fileCallback != null) fileCallback.onReceiveValue(null);
         if (webView != null) {
             webView.destroy();
             webView = null;
