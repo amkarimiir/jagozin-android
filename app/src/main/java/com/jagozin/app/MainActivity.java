@@ -44,6 +44,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private GeolocationPermissions.Callback pendingGeoCallback;
     private String pendingGeoOrigin;
+    private boolean mainFrameLoadFailed = false;
 
     @SuppressLint({"SetJavaScriptEnabled", "InlinedApi"})
     @Override
@@ -56,8 +57,16 @@ public class MainActivity extends Activity {
 
         // Keep the website inside the safe area, below the status bar and above navigation.
         root.setOnApplyWindowInsetsListener((view, insets) -> {
-            int top = insets.getSystemWindowInsetTop();
-            int bottom = insets.getSystemWindowInsetBottom();
+            int top;
+            int bottom;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                top = bars.top;
+                bottom = bars.bottom;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
             view.setPadding(0, top, 0, bottom);
             return insets;
         });
@@ -96,14 +105,30 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                // A new main-frame navigation gets a fresh loading state.
+                mainFrameLoadFailed = false;
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
-                hideSplash();
+                if (!mainFrameLoadFailed) hideSplash();
             }
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request,
                     android.webkit.WebResourceError error) {
                 if (request.isForMainFrame()) {
+                    mainFrameLoadFailed = true;
+                    showLoadError();
+                }
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                    android.webkit.WebResourceResponse response) {
+                if (request.isForMainFrame() && response.getStatusCode() >= 400) {
+                    mainFrameLoadFailed = true;
                     showLoadError();
                 }
             }
@@ -113,6 +138,16 @@ public class MainActivity extends Activity {
             @Override
             public void onGeolocationPermissionsShowPrompt(
                     String origin, GeolocationPermissions.Callback callback) {
+                Uri originUri = Uri.parse(origin);
+                String originHost = originUri.getHost() == null
+                        ? "" : originUri.getHost().toLowerCase(java.util.Locale.ROOT);
+                boolean trustedOrigin = "https".equalsIgnoreCase(originUri.getScheme())
+                        && (originHost.equals(SITE_HOST) || originHost.endsWith("." + SITE_HOST));
+                if (!trustedOrigin) {
+                    callback.invoke(origin, false, false);
+                    return;
+                }
+
                 boolean fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
                     == PackageManager.PERMISSION_GRANTED;
                 boolean coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -121,6 +156,9 @@ public class MainActivity extends Activity {
                 if (fine || coarse) {
                     callback.invoke(origin, true, false);
                 } else {
+                    if (pendingGeoCallback != null) {
+                        pendingGeoCallback.invoke(pendingGeoOrigin, false, false);
+                    }
                     pendingGeoOrigin = origin;
                     pendingGeoCallback = callback;
                     requestPermissions(new String[] {
@@ -137,11 +175,12 @@ public class MainActivity extends Activity {
                 fileCallback = callback;
                 try {
                     startActivityForResult(params.createIntent(), FILE_CHOOSER_REQUEST);
-                } catch (ActivityNotFoundException e) {
+                } catch (ActivityNotFoundException | SecurityException e) {
+                    fileCallback.onReceiveValue(null);
                     fileCallback = null;
                     Toast.makeText(MainActivity.this, "انتخاب فایل در دسترس نیست", Toast.LENGTH_SHORT).show();
-                    return false;
                 }
+                // We handled the callback in both success and failure cases.
                 return true;
             }
         });
@@ -261,8 +300,10 @@ public class MainActivity extends Activity {
         retry.setBackground(new ColorDrawable(ORANGE));
         retry.setPadding(dp(24), dp(12), dp(24), dp(12));
         retry.setOnClickListener(v -> {
+            mainFrameLoadFailed = false;
             retry.setVisibility(View.GONE);
             message.setText("در حال اتصال...");
+            webView.stopLoading();
             webView.loadUrl(HOME_URL);
         });
         android.widget.LinearLayout.LayoutParams retryParams =
@@ -282,22 +323,30 @@ public class MainActivity extends Activity {
     }
 
     private boolean routeUrl(Uri uri) {
-        String scheme = uri.getScheme() == null ? "" : uri.getScheme();
-        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase();
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(java.util.Locale.ROOT);
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(java.util.Locale.ROOT);
+        boolean siteHost = host.equals(SITE_HOST) || host.endsWith("." + SITE_HOST);
 
-        if (scheme.equals("https") && (host.equals(SITE_HOST) || host.endsWith("." + SITE_HOST))) {
+        // Keep the first-party site inside WebView; upgrade its HTTP links to HTTPS.
+        if (siteHost && ("https".equals(scheme) || "http".equals(scheme))) {
+            if ("http".equals(scheme)) {
+                webView.loadUrl(uri.buildUpon().scheme("https").build().toString());
+                return true;
+            }
             return false;
         }
-        if (scheme.equals("http") || scheme.equals("https") ||
-            scheme.equals("tel") || scheme.equals("mailto") ||
-            scheme.equals("geo") || scheme.equals("market")) {
+
+        if ("tel".equals(scheme) || "mailto".equals(scheme)
+                || "geo".equals(scheme) || "market".equals(scheme)
+                || "https".equals(scheme) || "http".equals(scheme)) {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, uri));
-            } catch (ActivityNotFoundException ignored) {
+            } catch (ActivityNotFoundException | SecurityException ignored) {
                 Toast.makeText(this, "برنامه‌ای برای باز کردن این پیوند پیدا نشد", Toast.LENGTH_SHORT).show();
             }
             return true;
         }
+        // Block unsupported schemes (for example javascript:, file:, and intent:).
         return true;
     }
 
@@ -305,7 +354,8 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == FILE_CHOOSER_REQUEST && fileCallback != null) {
-            Uri[] selected = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+            Uri[] selected = resultCode == RESULT_OK
+                    ? WebChromeClient.FileChooserParams.parseResult(resultCode, data) : null;
             fileCallback.onReceiveValue(selected);
             fileCallback = null;
         }
@@ -339,7 +389,15 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (fileCallback != null) fileCallback.onReceiveValue(null);
+        if (fileCallback != null) {
+            fileCallback.onReceiveValue(null);
+            fileCallback = null;
+        }
+        if (pendingGeoCallback != null) {
+            pendingGeoCallback.invoke(pendingGeoOrigin, false, false);
+            pendingGeoCallback = null;
+            pendingGeoOrigin = null;
+        }
         if (webView != null) {
             webView.destroy();
             webView = null;
