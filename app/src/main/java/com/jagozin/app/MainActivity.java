@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
 
     private FrameLayout root;
     private WebView webView;
-    private View splashView;
+    private FrameLayout splashView;
     private ValueCallback<Uri[]> fileCallback;
     private GeolocationPermissions.Callback pendingGeoCallback;
     private String pendingGeoOrigin;
