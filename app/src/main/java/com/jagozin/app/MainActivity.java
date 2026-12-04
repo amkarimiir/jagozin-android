@@ -211,7 +211,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private View createSplashView() {
+    private FrameLayout createSplashView() {
         FrameLayout splash = new FrameLayout(this);
         splash.setBackgroundColor(BG);
 
