@@ -67,7 +67,10 @@ public class MainActivity extends Activity {
                 top = insets.getSystemWindowInsetTop();
                 bottom = insets.getSystemWindowInsetBottom();
             }
-            view.setPadding(0, top, 0, bottom);
+            // Keep the full status-bar clearance at the top, but trim excess
+            // bottom spacing while retaining a small safety gap above navigation.
+            int compactBottom = Math.max(0, bottom - dp(8));
+            view.setPadding(0, top, 0, compactBottom);
             return insets;
         });
 
